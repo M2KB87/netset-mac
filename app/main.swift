@@ -82,10 +82,10 @@ final class NetSet: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if status != nil {
                 menu.addItem(.separator())
                 let method = status?["method"] as? String
-                for r in result["ranges"] as? [[String: Any]] ?? [] {
-                    let item = action(r["label"] as? String ?? "", #selector(pickRange(_:)))
-                    item.representedObject = r["range"]
-                    item.state = method == "Manual" && status?["range"] as? String == r["range"] as? String ? .on : .off
+                for p in result["presets"] as? [[String: Any]] ?? [] {
+                    let item = action(p["label"] as? String ?? "", #selector(pickPreset(_:)))
+                    item.representedObject = [p["target"] as? String ?? "", p["mask"] as? String ?? ""]
+                    item.state = p["current"] as? Bool == true ? .on : .off
                     menu.addItem(item)
                 }
                 let dhcp = action("DHCP (automatic)", #selector(pickDHCP))
@@ -94,6 +94,18 @@ final class NetSet: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(.separator())
                 menu.addItem(action("Find gear on the cable…", #selector(findGear)))
                 menu.addItem(action("Other address…", #selector(otherAddress)))
+            }
+            let saved = result["presets"] as? [[String: Any]] ?? []
+            if !saved.isEmpty {
+                let remove = NSMenu()
+                for (i, p) in saved.enumerated() {
+                    let item = action(p["label"] as? String ?? "", #selector(removePreset(_:)))
+                    item.tag = i
+                    remove.addItem(item)
+                }
+                let holder = plain("Remove a preset")
+                holder.submenu = remove
+                menu.addItem(holder)
             }
         }
         menu.addItem(.separator())
@@ -122,16 +134,46 @@ final class NetSet: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // ----- Actions -----
 
-    @objc func pickRange(_ sender: NSMenuItem) {
-        change(["set", sender.representedObject as? String ?? ""])
+    @objc func pickPreset(_ sender: NSMenuItem) {
+        let preset = sender.representedObject as? [String] ?? ["", ""]
+        change(["set", preset[0]] + (preset[1].isEmpty ? [] : [preset[1]]))
+    }
+
+    @objc func removePreset(_ sender: NSMenuItem) {
+        let result = run(["remove", String(sender.tag)], admin: false)
+        if let error = result["error"] as? String { return alert("NetSet", error) }
+        flash("Removed: \(sender.title)")
     }
 
     @objc func pickDHCP() { change(["dhcp"]) }
 
-    func change(_ args: [String]) {
+    /// saveAs: [target, mask, name] to keep as a preset once the change has worked.
+    func change(_ args: [String], saveAs: [String]? = nil) {
         inBackground(args, admin: true, label: "Changing…") { result in
             if let status = result["status"] as? [String: Any] { self.flash(self.describe(status)) }
+            guard let saveAs = saveAs else { return }
+            let saved = self.run(["save"] + saveAs, admin: false)
+            if let error = saved["error"] as? String { self.alert("Couldn't save the preset", error) }
         }
+    }
+
+    /// Puts a "Save as preset" tick box and a name field under an alert's own control.
+    /// Typing a name counts as ticking the box.
+    func withPresetControls(_ top: NSView) -> (view: NSView, box: NSButton, name: NSTextField) {
+        let width = max(top.frame.width, 300)
+        let box = NSButton(checkboxWithTitle: "Save as preset in the menu", target: nil, action: nil)
+        box.frame = NSRect(x: 0, y: 32, width: width, height: 20)
+        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: width, height: 24))
+        name.placeholderString = "Preset name (optional), like Barco E2"
+        top.frame.origin = NSPoint(x: 0, y: 64)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 64 + top.frame.height))
+        [top, box, name].forEach(view.addSubview)
+        return (view, box, name)
+    }
+
+    func presetRequest(_ target: String, _ mask: String, _ controls: (view: NSView, box: NSButton, name: NSTextField)) -> [String]? {
+        let name = controls.name.stringValue.trimmingCharacters(in: .whitespaces)
+        return controls.box.state == .on || !name.isEmpty ? [target, mask, name] : nil
     }
 
     @objc func findGear() {
@@ -149,31 +191,35 @@ final class NetSet: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let alert = NSAlert()
             alert.messageText = "Gear found on the cable"
             alert.informativeText = "Pick a range to join. NetSet will find a free address in it."
-            alert.accessoryView = picker
+            let controls = self.withPresetControls(picker)
+            alert.accessoryView = controls.view
             alert.addButton(withTitle: "Join")
             alert.addButton(withTitle: "Cancel")
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertFirstButtonReturn,
                let range = found[picker.indexOfSelectedItem]["range"] as? String {
-                self.change(["set", range])
+                self.change(["set", range], saveAs: self.presetRequest(range, "", controls))
             }
         }
     }
 
     @objc func otherAddress() {
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         field.placeholderString = "192.168.0.50   or   10.0.5"
         let alert = NSAlert()
         alert.messageText = "Other address"
         alert.informativeText = "Type an address, or a range (first three numbers) to find a free one. Add a subnet mask after a space if needed."
-        alert.accessoryView = field
+        let controls = withPresetControls(field)
+        alert.accessoryView = controls.view
         alert.addButton(withTitle: "Set")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let parts = field.stringValue.split(separator: " ").map(String.init)
-        if !parts.isEmpty && parts.count <= 2 { change(["set"] + parts) }
+        if !parts.isEmpty && parts.count <= 2 {
+            change(["set"] + parts, saveAs: presetRequest(parts[0], parts.count == 2 ? parts[1] : "", controls))
+        }
     }
 
     @objc func toggleLogin() {

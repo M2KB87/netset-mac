@@ -12,7 +12,7 @@ for arch in arm64 x86_64; do   # one app for Apple Silicon and Intel Macs
   swiftc -O -swift-version 5 -target $arch-apple-macos13 app/main.swift -o build/NetSet-$arch
 done
 lipo -create build/NetSet-arm64 build/NetSet-x86_64 -output $APP/Contents/MacOS/NetSet && rm build/NetSet-*
-cp backend.py network.py app/askpass.sh app/icon/NetSet.icns $APP/Contents/Resources/
+cp backend.py network.py presets.py app/askpass.sh app/icon/NetSet.icns $APP/Contents/Resources/
 [ -f .env ] && [ "$1" != "--release" ] && cp .env $APP/Contents/Resources/.env
 cat > $APP/Contents/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -23,8 +23,8 @@ cat > $APP/Contents/Info.plist <<PLIST
   <key>CFBundleExecutable</key><string>NetSet</string>
   <key>CFBundleIconFile</key><string>NetSet</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NetSetPython</key><string>$PYTHON</string>

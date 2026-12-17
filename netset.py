@@ -7,6 +7,9 @@
     netset dhcp             back to automatic
     netset find             listen on the cable and list the ranges in use
     netset show             what you have now
+    netset presets          your presets (the menu's list)
+    netset save 10.0.5 --name "Barco E2"   add a preset (a range or address, mask optional)
+    netset remove 2         remove preset 2 (no number: pick from the list)
     netset touchid          turn on Touch ID for admin prompts (once)
 Add --dry-run to see what it would do without changing anything.
 """
@@ -17,19 +20,9 @@ import sys
 from pathlib import Path
 
 import network as net
+import presets
 
 APP_ROOT = Path(__file__).resolve().parent
-
-
-def settings():
-    values = {"RANGES": "192.168.0,169.254,192.168.100", "FIRST_HOST": "200"}
-    env = APP_ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            key, sep, value = line.partition("=")
-            if sep and not key.strip().startswith("#"):
-                values[key.strip()] = value.strip()
-    return [r.strip() for r in values["RANGES"].split(",") if r.strip()], int(values["FIRST_HOST"])
 
 
 def pick_port(mac):
@@ -69,7 +62,7 @@ def go_address(mac, port, target, mask=None):
     mac.authorize()
     if target.count(".") != 3:
         print(f"Looking for a free address in {net.range_label(net.parse_range(target))}…")
-    ip, mask = net.choose_address(mac, port, target, mask, settings()[1])
+    ip, mask = net.choose_address(mac, port, target, mask, presets.first_host(APP_ROOT))
     net.set_manual(mac, port, ip, mask)
     if mac.dry_run:
         return print(f"Would set {ip} / {mask}")
@@ -114,10 +107,45 @@ def touch_id(mac):
     print("✓ Done. Open a new Terminal window and admin prompts will use Touch ID.")
 
 
+def show_presets():
+    saved = presets.load(APP_ROOT)
+    if not saved:
+        print("No presets. Add one: netset save 192.168.0 --name \"Some name\"")
+    for i, p in enumerate(saved, 1):
+        print(f"  {i}) {presets.label(p)}")
+    return saved
+
+
+def save_preset(args):
+    name = ""
+    if "--name" in args:
+        i = args.index("--name")
+        name, args = " ".join(args[i + 1:]), args[:i]
+    if not 1 <= len(args) <= 2:
+        raise net.NetError('Use: netset save <range or address> [mask] [--name "Some name"]')
+    presets.add(APP_ROOT, args[0], args[1] if len(args) == 2 else "", name)
+    print("✓ Saved. Your presets:")
+    show_presets()
+
+
+def remove_preset(args):
+    if not args:
+        if not show_presets():
+            return
+        args = [input("Number to remove (Enter to stop): ").strip()]
+        if not args[0]:
+            return
+    if not args[0].isdigit():
+        raise net.NetError("Give the preset's number, like: netset remove 2")
+    presets.remove(APP_ROOT, int(args[0]) - 1)
+    print("✓ Removed. Your presets:")
+    show_presets()
+
+
 def menu(mac, port):
-    ranges, _ = settings()
     print("Now: " + describe(mac, port) + "\n")
-    options = [(net.range_label(net.parse_range(r)), lambda r=r: go_address(mac, port, r)) for r in ranges]
+    options = [(presets.label(p), lambda p=p: go_address(mac, port, p["target"], p["mask"] or None))
+               for p in presets.load(APP_ROOT)]
     options += [("DHCP (automatic)", lambda: go_dhcp(mac, port)),
                 ("Find ranges on the cable", lambda: go_find(mac, port))]
     for i, (label, _) in enumerate(options, 1):
@@ -138,6 +166,12 @@ def main(args):
         return print(__doc__)
     if args[:1] == ["touchid"]:
         return touch_id(mac)
+    if args[:1] == ["presets"]:
+        return show_presets()
+    if args[:1] == ["save"]:
+        return save_preset(args[1:])
+    if args[:1] == ["remove"]:
+        return remove_preset(args[1:])
     port = pick_port(mac)
     if not args:
         return menu(mac, port)
